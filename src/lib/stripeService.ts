@@ -27,14 +27,14 @@ export const getStripe = async (): Promise<Stripe> => {
  * @param email - Customer email
  * @param name - Optional customer name
  * @param metadata - Optional metadata
- * @param customerType - Optional customer type ('guest' | 'one_time' | 'recurring')
+ * @param customerType - Optional customer type ('guest' | 'one_time')
  * @returns Promise<StripeCustomer>
  */
 export async function createOrFindCustomer(
   email: string, 
   name?: string, 
   metadata?: Record<string, string>,
-  customerType?: 'guest' | 'one_time' | 'recurring'
+  customerType?: 'guest' | 'one_time'
 ): Promise<StripeCustomer> {
   const stripe = await getStripe();  
   try {
@@ -208,7 +208,6 @@ export async function createPaymentIntent(
       phone: orderDetails.customerInfo.phone || '',
       deliveryDate: orderDetails.deliveryDate,
       comments: orderDetails.comments || '',
-      isRecurring: 'false', // Default to false for regular orders
       userId: userId || '', // Store user ID for order linking
       savePaymentMethod: savePaymentMethod ? 'true' : 'false',
     },
@@ -277,69 +276,10 @@ export async function createPaymentIntentWithSavedMethod(
       phone: orderDetails.phone || '',
       deliveryDate: orderDetails.deliveryDate,
       comments: orderDetails.comments || '',
-      isRecurring: 'false',
       userId: userId || '',
       paymentMethodType: 'saved',
     },
     description: orderDetails.comments || `${orderDetails.items.length} item(s) - ${orderDetails.customerName}`,
-  };
-
-  return await stripe.paymentIntents.create(paymentIntentData);
-}
-
-/**
- * Create a recurring payment intent
- * @param amount - Amount in cents
- * @param customerId - Stripe customer ID
- * @param paymentMethodId - Payment method ID
- * @param orderDetails - Order information
- * @returns Promise<Stripe.PaymentIntent>
- */
-export async function createRecurringPaymentIntent(
-  amount: number,
-  customerId: string,
-  paymentMethodId: string,
-  orderDetails: {
-    items: Array<{
-      id: string;
-      name: string;
-      price: number;
-      quantity: number;
-      total: number;
-    }>;
-    deliveryDate: string;
-    address: string;
-    city: string;
-    zipCode: string;
-    customerName: string;
-    email: string;
-    phone: string;
-    comments?: string;
-  }
-): Promise<Stripe.PaymentIntent> {
-  const stripe = await getStripe();
-
-  const paymentIntentData: Stripe.PaymentIntentCreateParams = {
-    amount: Math.round(amount),
-    currency: 'usd',
-    customer: customerId,
-    payment_method: paymentMethodId,
-    confirm: true,
-    off_session: true,
-    metadata: {
-      orderType: 'recurring',
-      items: JSON.stringify(orderDetails.items),
-      customerName: orderDetails.customerName,
-      customerEmail: orderDetails.email,
-      address: orderDetails.address,
-      city: orderDetails.city,
-      zipCode: orderDetails.zipCode,
-      deliveryDate: orderDetails.deliveryDate,
-      phone: orderDetails.phone,
-      comments: orderDetails.comments || '',
-      isRecurring: 'true',
-    },
-    description: `Recurring order - ${orderDetails.items.length} item(s) - ${orderDetails.customerName}`,
   };
 
   return await stripe.paymentIntents.create(paymentIntentData);
@@ -364,8 +304,6 @@ export async function getCustomerPaymentMethods(customerId: string): Promise<Str
  * @param customerId - Stripe customer ID
  * @param orderDetails - Optional order details to store as metadata
  * @param userId - Optional user ID
- * @param frequency - Optional delivery frequency (for recurring orders)
- * @param isRecurring - Whether this is a recurring order (default: false)
  * @returns Promise<Stripe.SetupIntent>
  */
 export async function createSetupIntent(
@@ -394,8 +332,6 @@ export async function createSetupIntent(
     termsVersion?: string;
   },
   userId?: string,
-  frequency?: 'weekly' | 'bi-weekly' | 'every-4-weeks',
-  isRecurring: boolean = false,
 ): Promise<Stripe.SetupIntent> {
   const stripe = await getStripe();
 
@@ -423,12 +359,8 @@ export async function createSetupIntent(
       // handoff, which Stripe asks us to keep.
       termsAcceptedAt: orderDetails.termsAcceptedAt ?? '',
       termsVersion: orderDetails.termsVersion ?? '',
-      isRecurring: isRecurring ? 'true' : 'false',
       userId: userId || '',
-      ...(isRecurring && frequency ? { frequency: frequency } : {}),
-    } : {
-      isRecurring: isRecurring ? 'true' : 'false',
-    },
+    } : {},
   };
 
   return await stripe.setupIntents.create(setupIntentData);
@@ -457,7 +389,6 @@ export async function createSetupIntentForDraft(
       },
       metadata: {
         orderType: 'online',
-        isRecurring: 'false',
         orderDraftId: draftId,
         termsAcceptedAt: terms?.termsAcceptedAt ?? '',
         termsVersion: terms?.termsVersion ?? '',

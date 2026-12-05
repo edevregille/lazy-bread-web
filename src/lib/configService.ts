@@ -18,7 +18,6 @@ export interface AppConfig {
     email: string;
     phone: string;
     instagram: string;
-    recurringOrdersEmail: string;
     deliveryDays: string[];
     minOrderAdvanceHours: number;
     maxOrderQuantity: number;
@@ -51,7 +50,6 @@ export interface AppConfig {
   PAGE_CONTENT: {
     orderPageTitle: string;
     holidayPageTitle: string;
-    recurringDeliveryMessage: string;
     deliveryInstructions: string;
     commentsPlaceholder: string;
     commentsHelper: string;

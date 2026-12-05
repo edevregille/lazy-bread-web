@@ -22,7 +22,6 @@ interface OrderDetails {
   }>;
   totalAmount: number;
   clientSecret?: string;
-  isRecurring?: boolean;
 }
 
 interface UseStripePaymentOptions {
