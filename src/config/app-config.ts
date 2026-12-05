@@ -312,15 +312,13 @@ function isBeforeStartOfDeliveryDayPst(deadlineMs: number, deliveryDayYmd: strin
   return deadlineMs < getStartOfLaCalendarDayUtcMillis(deliveryDayYmd);
 }
 
-// Helper function to get current time in PST
-export const getCurrentTimeInPST = (): Date => {
-  return new Date(new Date().toLocaleString("en-US", { timeZone: LA_TIME_ZONE }));
-};
+// Current instant. Kept for API compatibility: a Date is an absolute instant, so
+// there is no such thing as a "PST Date" — format with timeZone: LA_TIME_ZONE instead.
+export const getCurrentTimeInPST = (): Date => new Date();
 
 // Helper function to format current time in PST for debugging
 export const getCurrentTimeInPSTString = (): string => {
-  const pstTime = getCurrentTimeInPST();
-  return pstTime.toLocaleString('en-US', {
+  return new Date().toLocaleString('en-US', {
     timeZone: LA_TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
@@ -332,86 +330,51 @@ export const getCurrentTimeInPSTString = (): string => {
   });
 };
 
+/** Add `days` to a YYYY-MM-DD calendar date (pure calendar math, host-timezone independent). */
+function addDaysYmd(ymd: string, days: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Day of week (0 = Sunday) of a YYYY-MM-DD calendar date. */
+function dayOfWeekYmd(ymd: string): number {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+/** Upcoming LA calendar days (starting today in LA) that can still be ordered for. */
+function* orderableLaDays(maxDays: number): Generator<string> {
+  const nowMs = Date.now();
+  const deadlineMs = nowMs + BUSINESS_SETTINGS.minOrderAdvanceHours * 60 * 60 * 1000;
+  let ymd = formatYmdInLa(new Date(nowMs));
+  for (let i = 0; i < maxDays; i++, ymd = addDaysYmd(ymd, 1)) {
+    if (
+      isBeforeStartOfDeliveryDayPst(deadlineMs, ymd) &&
+      !BUSINESS_SETTINGS.excludedDeliveryDates.includes(ymd)
+    ) {
+      yield ymd;
+    }
+  }
+}
+
 // Helper function to get the next available delivery date for a specific day
 export const getNextDeliveryDateForDay = (dayName: string): string | null => {
   const dayNumber = getDayNumber(dayName);
   if (dayNumber === -1) return null;
-
-  const pstTime = getCurrentTimeInPST();
-  const deadlineMs =
-    pstTime.getTime() + BUSINESS_SETTINGS.minOrderAdvanceHours * 60 * 60 * 1000;
-
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: LA_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-
-  const checkDate = new Date(pstTime);
-  checkDate.setHours(0, 0, 0, 0);
-
-  for (let i = 0; i < 14; i++) {
-    const probe = new Date(checkDate);
-    probe.setDate(probe.getDate() + i);
-    const pstDate = new Date(probe.toLocaleString("en-US", { timeZone: LA_TIME_ZONE }));
-    const dayOfWeek = pstDate.getDay();
-    const parts = fmt.formatToParts(pstDate);
-    const y = parts.find((p) => p.type === "year")?.value;
-    const m = parts.find((p) => p.type === "month")?.value;
-    const da = parts.find((p) => p.type === "day")?.value;
-    const dateStr = `${y}-${m}-${da}`;
-
-    if (
-      dayOfWeek === dayNumber &&
-      isBeforeStartOfDeliveryDayPst(deadlineMs, dateStr) &&
-      !BUSINESS_SETTINGS.excludedDeliveryDates.includes(dateStr)
-    ) {
-      return dateStr;
-    }
+  for (const ymd of orderableLaDays(14)) {
+    if (dayOfWeekYmd(ymd) === dayNumber) return ymd;
   }
-
   return null;
 };
 
 export const getAvailableDeliveryDates = (): string[] => {
   const allowedDeliveryDays = BUSINESS_SETTINGS.deliveryDays.map((day) => getDayNumber(day));
-
   const results: string[] = [];
-  const nowPST = getCurrentTimeInPST();
-  const deadlineMs =
-    nowPST.getTime() + BUSINESS_SETTINGS.minOrderAdvanceHours * 60 * 60 * 1000;
-
-  const checkDate = new Date(nowPST);
-  checkDate.setHours(0, 0, 0, 0);
-
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: LA_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-
-  let guard = 0;
-  while (results.length < 3 && guard++ < 120) {
-    const pstDate = new Date(checkDate.toLocaleString("en-US", { timeZone: LA_TIME_ZONE }));
-    const dayOfWeek = pstDate.getDay();
-
-    const candidateParts = fmt.formatToParts(pstDate);
-    const cYear = candidateParts.find((p) => p.type === "year")?.value;
-    const cMonth = candidateParts.find((p) => p.type === "month")?.value;
-    const cDay = candidateParts.find((p) => p.type === "day")?.value;
-    const candidateStr = `${cYear}-${cMonth}-${cDay}`;
-
-    if (
-      allowedDeliveryDays.includes(dayOfWeek) &&
-      isBeforeStartOfDeliveryDayPst(deadlineMs, candidateStr) &&
-      !BUSINESS_SETTINGS.excludedDeliveryDates.includes(candidateStr)
-    ) {
-      results.push(candidateStr);
+  for (const ymd of orderableLaDays(120)) {
+    if (allowedDeliveryDays.includes(dayOfWeekYmd(ymd))) {
+      results.push(ymd);
+      if (results.length >= 3) break;
     }
-
-    checkDate.setDate(checkDate.getDate() + 1);
   }
   return results;
 };

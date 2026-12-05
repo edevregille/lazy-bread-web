@@ -142,7 +142,13 @@ export default function OrderPage() {
     };
   }, []);
 
-  const availableDates = getAvailableDeliveryDates();
+  // Delivery dates depend on the current time, so compute them only on the client
+  // after mount. Computing during render bakes build-time dates into the static
+  // HTML and causes a hydration mismatch (React #418).
+  const [availableDates, setAvailableDates] = useState<string[]>([]);
+  useEffect(() => {
+    setAvailableDates(getAvailableDeliveryDates());
+  }, []);
 
   // Check if we're in holiday mode
   const isHolidayMode = BUSINESS_SETTINGS_RUNTIME.isHolidayMode;
