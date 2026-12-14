@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -20,6 +20,7 @@ import {
 import { TERMS_VERSION } from '@/config/terms';
 import type { FulfillmentType } from '@/lib/types';
 import { useConfig } from '@/contexts/ConfigContext';
+import { startRumOperation, failRumOperation } from '@/lib/datadogRum';
 
 interface OrderItem {
   id: string;
@@ -52,6 +53,9 @@ export default function OrderPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [fulfillmentType, setFulfillmentType] = useState<FulfillmentType>('delivery');
   const [termsAccepted, setTermsAccepted] = useState(false);
+  // Set once the order is handed to the payment page, so leaving /order then
+  // is not counted as abandoning the order_to_payment RUM operation.
+  const handedOffToPaymentRef = useRef(false);
 
   const ORDER_DATA_STORAGE_KEY = 'orderData';
 
@@ -142,6 +146,21 @@ export default function OrderPage() {
     };
   }, []);
 
+  // A customer who leaves /order (navigates away or closes the tab) without
+  // submitting abandons the order_to_payment operation.
+  useEffect(() => {
+    const abandon = () => {
+      if (!handedOffToPaymentRef.current) {
+        failRumOperation('order_to_payment', 'abandoned', { stage: 'order_form' });
+      }
+    };
+    window.addEventListener('pagehide', abandon);
+    return () => {
+      window.removeEventListener('pagehide', abandon);
+      abandon();
+    };
+  }, []);
+
   // Delivery dates depend on the current time, so compute them only on the client
   // after mount. Computing during render bakes build-time dates into the static
   // HTML and causes a hydration mismatch (React #418).
@@ -159,6 +178,8 @@ export default function OrderPage() {
   };
 
   const updateQuantity = (breadType: string, quantity: number) => {
+    // The order journey starts when the customer first adds a bread.
+    if (quantity > 0) startRumOperation('order_to_payment');
     setBreadQuantities(prev => {
       const currentTotal = Object.values(prev).reduce((sum, qty) => sum + qty, 0);
       const currentBreadQty = prev[breadType] || 0;
@@ -242,6 +263,7 @@ export default function OrderPage() {
 
     if (isHolidayMode) {
       setError('Orders are temporarily disabled during our holiday break');
+      failRumOperation('order_to_payment', 'other', { stage: 'holiday_mode' });
       return false;
     }
     
@@ -328,6 +350,9 @@ export default function OrderPage() {
       return;
     }
 
+    // Starts here too for a customer back from the payment page to edit an order.
+    startRumOperation('order_to_payment');
+
     setLoading(true);
     setError('');
     setFieldErrors({});
@@ -378,6 +403,7 @@ export default function OrderPage() {
       sessionStorage.setItem(ORDER_DATA_STORAGE_KEY, JSON.stringify({ ...orderData, checkoutId }));
       
       // Redirect to payment page
+      handedOffToPaymentRef.current = true;
       router.push('/order/payment');
       
       // Clear the timeout since we're redirecting
@@ -385,6 +411,8 @@ export default function OrderPage() {
     } catch (error) {
       console.error('Error processing order:', error);
       setError('An error occurred while processing your order. Please try again.');
+      handedOffToPaymentRef.current = false;
+      failRumOperation('order_to_payment', 'error', { stage: 'order_submit' });
       setLoading(false); // Ensure loading is reset on error
       clearTimeout(loadingTimeout);
     }

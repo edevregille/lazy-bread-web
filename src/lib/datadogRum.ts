@@ -61,6 +61,8 @@ export function initDatadogRum(): void {
         trackResources: true,
         trackLongTasks: true,
         defaultPrivacyLevel: 'mask-user-input',
+        // Needed by the browser SDK for RUM operations (see startRumOperation).
+        enableExperimentalFeatures: ['feature_operation_vital'],
       });
       return;
     }
@@ -70,4 +72,86 @@ export function initDatadogRum(): void {
   };
 
   tryInit(0);
+}
+
+/*
+ * RUM operations (Operations Monitoring): track whether a customer journey
+ * succeeds, fails or is abandoned. Every started operation must end with a
+ * succeed or a fail, or Datadog times it out with no outcome.
+ *
+ * Running operations are remembered in sessionStorage, so one that starts on
+ * /order can end on /order/payment, and an end without a start is not sent.
+ */
+
+export type RumOperation = 'order_to_payment' | 'collect_payment';
+export type RumFailureReason = 'error' | 'abandoned' | 'other';
+
+const RUNNING_OPERATIONS_KEY = 'ddRumRunningOperations';
+
+type RumOperationsApi = Record<string, ((...args: unknown[]) => void) | undefined>;
+
+function callRum(name: string, legacyName: string, ...args: unknown[]): void {
+  const DD_RUM = getDatadogRumGlobal() as unknown as RumOperationsApi | undefined;
+  if (!DD_RUM) return;
+  // Newer SDKs name these *Operation; earlier ones *FeatureOperation.
+  const fn = DD_RUM[name] ?? DD_RUM[legacyName];
+  try {
+    fn?.call(DD_RUM, ...args);
+  } catch {
+    // Monitoring must never break checkout.
+  }
+}
+
+function readRunning(): RumOperation[] {
+  try {
+    const raw = sessionStorage.getItem(RUNNING_OPERATIONS_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed as RumOperation[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRunning(operations: RumOperation[]): void {
+  try {
+    sessionStorage.setItem(RUNNING_OPERATIONS_KEY, JSON.stringify(operations));
+  } catch {
+    // storage unavailable: operations are still sent, only not deduplicated
+  }
+}
+
+export function isRumOperationRunning(operation: RumOperation): boolean {
+  if (typeof window === 'undefined') return false;
+  return readRunning().includes(operation);
+}
+
+/** Starts the operation unless it is already running. */
+export function startRumOperation(operation: RumOperation): void {
+  if (typeof window === 'undefined' || isRumOperationRunning(operation)) return;
+  writeRunning([...readRunning(), operation]);
+  callRum('startOperation', 'startFeatureOperation', operation);
+}
+
+/** Ends the operation as a success, if it is running. */
+export function succeedRumOperation(operation: RumOperation): void {
+  if (!isRumOperationRunning(operation)) return;
+  writeRunning(readRunning().filter((op) => op !== operation));
+  callRum('succeedOperation', 'succeedFeatureOperation', operation);
+}
+
+/** Ends the operation as a failure, if it is running. */
+export function failRumOperation(
+  operation: RumOperation,
+  reason: RumFailureReason,
+  context?: Record<string, unknown>
+): void {
+  if (!isRumOperationRunning(operation)) return;
+  writeRunning(readRunning().filter((op) => op !== operation));
+  callRum(
+    'failOperation',
+    'failFeatureOperation',
+    operation,
+    reason,
+    context ? { context } : undefined
+  );
 }

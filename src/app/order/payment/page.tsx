@@ -7,6 +7,11 @@ import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-
 import { loadStripe } from '@stripe/stripe-js';
 import { OrderDetails, PaymentFlow } from '@/lib/types';
 import { formatDeliveryDate } from '@/config/app-config';
+import {
+  succeedRumOperation,
+  failRumOperation,
+  startRumOperation,
+} from '@/lib/datadogRum';
 
 // Load Stripe
 const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!);
@@ -40,10 +45,22 @@ export default function PaymentPage() {
       } catch (error) {
         console.error('Error parsing order data:', error);
         setError('Invalid order data. Please try again.');
+        failRumOperation('order_to_payment', 'error', { stage: 'read_order_data' });
       }
     } else {
       setError('No order data found. Please start a new order.');
+      failRumOperation('order_to_payment', 'error', { stage: 'missing_order_data' });
     }
+  }, []);
+
+  // Closing the tab before the payment form is ready abandons order_to_payment
+  // (a no-op once it has succeeded or failed). Not done on unmount: React's
+  // dev StrictMode unmounts once on load, which would abandon every journey.
+  useEffect(() => {
+    const abandon = () =>
+      failRumOperation('order_to_payment', 'abandoned', { stage: 'payment_setup' });
+    window.addEventListener('pagehide', abandon);
+    return () => window.removeEventListener('pagehide', abandon);
   }, []);
 
   // Set up guest payment (setup intent)
@@ -85,6 +102,10 @@ export default function PaymentPage() {
           if (response.status === 400 && typeof responseData.error === 'string') {
             setError(responseData.error);
             setPaymentFlow('error');
+            failRumOperation('order_to_payment', 'other', {
+              stage: 'setup_intent_create',
+              http_status: response.status,
+            });
             return;
           }
           throw new Error('Failed to create setup intent');
@@ -93,10 +114,12 @@ export default function PaymentPage() {
         setClientSecret(responseData.clientSecret);
         setIntentId(responseData.id);
         setPaymentFlow('guest-setup-intent');
+        succeedRumOperation('order_to_payment');
       } catch (error) {
         console.error('Error setting up payment:', error);
         setError('Failed to set up payment. Please try again.');
         setPaymentFlow('error');
+        failRumOperation('order_to_payment', 'error', { stage: 'setup_intent_create' });
       }
     };
 
@@ -307,10 +330,12 @@ function SetupForm({ onSuccess }: { onSuccess: () => void }) {
     e.preventDefault();
     setIsProcessing(true);
     setMessage('');
+    startRumOperation('collect_payment');
 
     if (!stripe || !elements) {
       setMessage('Stripe is not loaded. Please refresh the page.');
       setIsProcessing(false);
+      failRumOperation('collect_payment', 'error', { stage: 'stripe_not_loaded' });
       return;
     }
 
@@ -323,15 +348,28 @@ function SetupForm({ onSuccess }: { onSuccess: () => void }) {
       if (error) {
         setMessage(error.message || 'Setup failed. Please try again.');
         setIsProcessing(false);
+        // card_error / validation_error are customer outcomes (declined card,
+        // typo); anything else points at us or Stripe.
+        failRumOperation('collect_payment', 'error', {
+          stage: 'confirm_setup',
+          stripe_error_type: error.type,
+          stripe_error_code: error.code,
+          stripe_decline_code: error.decline_code,
+        });
       } else if (setupIntent) {
         // Setup successful
         setMessage('Order confirmed! Redirecting...');
+        succeedRumOperation('collect_payment');
         onSuccess();
+      } else {
+        setIsProcessing(false);
+        failRumOperation('collect_payment', 'other', { stage: 'confirm_setup_empty' });
       }
     } catch (error) {
       console.error('Setup error:', error);
       setMessage('An unexpected error occurred. Please try again.');
       setIsProcessing(false);
+      failRumOperation('collect_payment', 'error', { stage: 'confirm_setup_exception' });
     }
   };
 

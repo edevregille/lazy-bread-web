@@ -22,7 +22,10 @@ export default function Home() {
   const [paymentData, setPaymentData] = useState<PaymentSuccessData | null>(null);
   const { config: runtimeConfig } = useConfig();
   const isHolidayMode = (runtimeConfig?.BUSINESS_SETTINGS || BUSINESS_SETTINGS).isHolidayMode;
-  const breadTypes: BreadType[] = runtimeConfig?.BREAD_TYPES || BREAD_TYPES;
+  // Skip unnamed entries (e.g. a bread added in the POS settings but never filled in).
+  const breadTypes: BreadType[] = (runtimeConfig?.BREAD_TYPES || BREAD_TYPES).filter(
+    (bread) => bread.name?.trim()
+  );
   const flavorShowcaseImagesList = flavorShowcaseImages(breadTypes);
   const heroMobileSrc = isHolidayMode ? "/hero-vacation-mobile.svg" : "/hero-mobile.svg";
   const heroDesktopSrc = isHolidayMode ? "/hero-vacation-desktop.svg" : "/hero-desktop.svg";
