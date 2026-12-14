@@ -115,22 +115,29 @@ export default function OrderPage() {
     }
   }, []);
 
-  // Phone number formatter function
+  // Phone number formatter: xxx-xxx-xxxx, or +1 xxx-xxx-xxxx when the customer
+  // (or autofill) includes the US country code. US area codes never start with 1,
+  // so a leading 1 is always the country code, never part of the number.
   const formatPhoneNumber = (value: string): string => {
-    // Remove all non-numeric characters
-    const phoneNumber = value.replace(/\D/g, '');
-    
-    // Limit to 10 digits
-    const trimmed = phoneNumber.slice(0, 10);
-    
-    // Format as xxx-xxx-xxxx
-    if (trimmed.length >= 6) {
-      return `${trimmed.slice(0, 3)}-${trimmed.slice(3, 6)}-${trimmed.slice(6)}`;
-    } else if (trimmed.length >= 3) {
-      return `${trimmed.slice(0, 3)}-${trimmed.slice(3)}`;
+    const digits = value.replace(/\D/g, '');
+    const hasCountryCode = digits.startsWith('1');
+    const local = (hasCountryCode ? digits.slice(1) : digits).slice(0, 10);
+
+    let formatted: string;
+    if (local.length >= 6) {
+      formatted = `${local.slice(0, 3)}-${local.slice(3, 6)}-${local.slice(6)}`;
+    } else if (local.length >= 3) {
+      formatted = `${local.slice(0, 3)}-${local.slice(3)}`;
     } else {
-      return trimmed;
+      formatted = local;
     }
+
+    if (hasCountryCode) {
+      // Just "+1" (or "1") so far: keep it as typed so backspace can remove it.
+      return formatted ? `+1 ${formatted}` : '+1';
+    }
+    // Let a lone "+" through while the customer starts typing "+1".
+    return formatted || (value.trim().startsWith('+') ? '+' : '');
   };
 
   // Handle phone number change
@@ -765,7 +772,7 @@ export default function OrderPage() {
                     disabled={isHolidayMode}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-bakery-primary focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
                     placeholder="555-123-4567"
-                    maxLength={12}
+                    maxLength={15}
                     autoComplete="tel"
                   />
                 </div>
