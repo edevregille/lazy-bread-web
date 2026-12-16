@@ -20,7 +20,7 @@ import {
 import { TERMS_VERSION } from '@/config/terms';
 import type { FulfillmentType } from '@/lib/types';
 import { useConfig } from '@/contexts/ConfigContext';
-import { startRumOperation, failRumOperation } from '@/lib/datadogRum';
+import { startRumOperation, failRumOperation, setRumUser } from '@/lib/datadogRum';
 
 interface OrderItem {
   id: string;
@@ -405,6 +405,9 @@ export default function OrderPage() {
       // One id per checkout, kept when the customer comes back to edit the order,
       // so the server updates the same order draft instead of creating another.
       const checkoutId = getOrCreateCheckoutId();
+
+      // The form now knows who the customer is: tag their RUM session.
+      setRumUser({ name: orderData.customerName, email: orderData.email });
 
       // Store order data in session storage for payment page
       sessionStorage.setItem(ORDER_DATA_STORAGE_KEY, JSON.stringify({ ...orderData, checkoutId }));

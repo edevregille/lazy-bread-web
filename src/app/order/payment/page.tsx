@@ -11,6 +11,7 @@ import {
   succeedRumOperation,
   failRumOperation,
   startRumOperation,
+  setRumUser,
 } from '@/lib/datadogRum';
 
 // Load Stripe
@@ -42,6 +43,8 @@ export default function PaymentPage() {
         }
 
         setOrderDetails(parsedOrder);
+        // Again here: a reload of the payment page starts RUM without a user.
+        setRumUser({ name: parsedOrder.customerName, email: parsedOrder.email });
       } catch (error) {
         console.error('Error parsing order data:', error);
         setError('Invalid order data. Please try again.');

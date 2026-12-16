@@ -155,3 +155,18 @@ export function failRumOperation(
     context ? { context } : undefined
   );
 }
+
+/**
+ * Identifies the RUM session's user once the order form has captured who they
+ * are (name and email, no phone). The email is the user id, so one customer's
+ * sessions group together. Lives for the page; call again after a full reload.
+ */
+export function setRumUser(user: { name?: string; email?: string }): void {
+  const email = user.email?.trim().toLowerCase();
+  const name = user.name?.trim();
+  if (!email && !name) return;
+  callRum('setUser', 'setUser', {
+    ...(email ? { id: email, email } : {}),
+    ...(name ? { name } : {}),
+  });
+}
